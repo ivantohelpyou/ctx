@@ -126,6 +126,19 @@ def test_checkpoint_bad_bead_is_a_clean_error(rig_dir):
     assert not (rig_dir / ".ctx" / "checkpoints" / "current.md").exists()
 
 
+def test_checkpoint_rotate_end_to_end(rig_dir):
+    cp = rig_dir / ".ctx" / "checkpoints"
+    cp.mkdir(parents=True, exist_ok=True)
+    (cp / "current.md").write_text("## 2020-01-01T00:00:00Z\nancient\n\n")
+    runner = CliRunner()
+    result = runner.invoke(main, ["checkpoint-rotate", "--days", "30", "--dir", str(rig_dir)])
+    assert result.exit_code == 0, result.output
+    assert "moved 1 entry" in result.output
+    assert "ancient" in (cp / "archive.md").read_text()
+    bad = runner.invoke(main, ["checkpoint-rotate", "--days", "0", "--dir", str(rig_dir)])
+    assert bad.exit_code != 0 and "at least 1" in bad.output
+
+
 def test_get_without_ctx_dir_fails_clearly(tmp_path):
     runner = CliRunner()
     result = runner.invoke(main, ["get", "anything", "--dir", str(tmp_path)])

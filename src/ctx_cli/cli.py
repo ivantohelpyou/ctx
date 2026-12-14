@@ -10,6 +10,7 @@ ctx get "<query>" [...]         search, budgeted, deterministic output
 ctx history <id>                a decision's supersession chain, oldest to newest
 ctx lint                        frontmatter + supersession graph integrity
 ctx checkpoint [--bead ID] "<note>"  append session state to checkpoints/current.md
+ctx checkpoint-rotate --days N  move entries older than N days to checkpoints/archive.md
 ctx map [--dir PATH ...]        read-only browser map of the index and one query's reads
 """
 
@@ -348,6 +349,20 @@ def checkpoint_cmd(note: str, start_dir: Path | None, bead: str | None):
     except ValueError as e:
         raise click.ClickException(str(e)) from e
     click.echo(f"appended to {path}")
+
+
+@main.command("checkpoint-rotate")
+@click.option("--days", type=int, required=True, help="Keep entries newer than this many days.")
+@click.option("--dir", "start_dir", type=click.Path(path_type=Path), default=None)
+def checkpoint_rotate_cmd(days: int, start_dir: Path | None):
+    """Move entries older than --days from current.md to archive.md."""
+    try:
+        ctx_dir = find_ctx_dir(start_dir)
+        config = load_config(ctx_dir)
+        moved = checkpoint_mod.rotate_checkpoints(config, days)
+    except (CtxNotFoundError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f"moved {moved} entr{'y' if moved == 1 else 'ies'} to archive.md")
 
 
 @main.command("map")
