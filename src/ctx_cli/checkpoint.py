@@ -16,6 +16,7 @@ from __future__ import annotations
 import fcntl
 import os
 import re
+import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -35,13 +36,32 @@ HEADER_LIKE_RE = re.compile(r"^(## \d{4}-\d{2}-\d{2}T)", re.MULTILINE)
 ENTRY_HEADER_RE = re.compile(r"^## (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)(?: \[[^\]\s]+\])?\s*$")
 
 
+LOCK_WAIT_SECONDS = 10.0
+
+# Rotation always leaves this many entries in current.md, however old, so a
+# session start after a long idle stretch still shows the last wrap-up.
+ROTATE_KEEP_ENTRIES = 12
+
+
 @contextmanager
-def _locked(checkpoints_dir: Path):
+def _locked(checkpoints_dir: Path, wait: float = LOCK_WAIT_SECONDS):
     """One writer at a time: appends from parallel sessions and a rotation
-    must not interleave, or a note appended mid-rotation is lost."""
+    must not interleave, or a note appended mid-rotation is lost. Gives up
+    after WAIT seconds with a clear error rather than hanging a wrap-up."""
     checkpoints_dir.mkdir(parents=True, exist_ok=True)
     with (checkpoints_dir / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise ValueError(
+                        f"checkpoints locked for over {wait:.0f}s "
+                        f"({checkpoints_dir / '.lock'}); is a rotation stuck?"
+                    ) from None
+                time.sleep(0.05)
         try:
             yield
         finally:
@@ -61,14 +81,22 @@ def append_checkpoint(config: RigConfig, note: str, bead: str | None = None) -> 
     return path
 
 
-def rotate_checkpoints(config: RigConfig, days: int, now: datetime | None = None) -> int:
+def rotate_checkpoints(
+    config: RigConfig,
+    days: int,
+    now: datetime | None = None,
+    keep: int = ROTATE_KEEP_ENTRIES,
+) -> int:
     """Move entries older than DAYS from current.md to the end of archive.md.
 
     Only the leading run of old entries moves (the file is append-only, so it
-    is in time order; stopping at the first recent header never reorders).
-    Text before the first header stays in current.md. Nothing is deleted:
-    archive.md is written and flushed before current.md is replaced. Returns
-    the number of entries moved.
+    is in time order; stopping at the first recent header never reorders),
+    and the last KEEP entries always stay. Text before the
+    first header stays in current.md. Nothing is deleted: archive.md is
+    written and flushed before current.md is replaced. Anything appended
+    without the lock (a shell `>>`, an editor) while this ran is carried over
+    into the new current.md just before the swap. Bytes are kept exactly,
+    invalid UTF-8 included (surrogateescape). Returns the number of entries moved.
     """
     if days < 1:
         raise ValueError("days must be at least 1")
@@ -79,7 +107,10 @@ def rotate_checkpoints(config: RigConfig, days: int, now: datetime | None = None
     with _locked(config.checkpoints_dir):
         if not path.exists():
             return 0
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        with path.open("r", encoding="utf-8", errors="surrogateescape", newline="") as f:
+            text = f.read()
+        read_size = len(text.encode("utf-8", errors="surrogateescape"))
+        lines = text.splitlines(keepends=True)
         preamble_end = next(
             (i for i, ln in enumerate(lines) if ENTRY_HEADER_RE.match(ln.rstrip("\n"))),
             len(lines),
@@ -96,18 +127,41 @@ def rotate_checkpoints(config: RigConfig, days: int, now: datetime | None = None
             moved += 1
         else:
             split = len(lines)
+        headers = [
+            i for i in range(preamble_end, len(lines))
+            if ENTRY_HEADER_RE.match(lines[i].rstrip("\n"))
+        ]
+        if keep <= 0:
+            floor = len(lines)
+        elif len(headers) >= keep:
+            floor = headers[-keep]
+        else:
+            floor = preamble_end
+        if split > floor:
+            split = floor
+            moved = sum(1 for i in headers if i < split)
         if moved == 0:
             return 0
         old = "".join(lines[preamble_end:split])
         keep = "".join(lines[:preamble_end]) + "".join(lines[split:])
-        with archive.open("a", encoding="utf-8") as f:
+        with archive.open("a", encoding="utf-8", errors="surrogateescape", newline="") as f:
             f.write(old)
             f.flush()
             os.fsync(f.fileno())
         tmp = path.with_name(".current.md.tmp")
-        with tmp.open("w", encoding="utf-8") as f:
-            f.write(keep)
-            f.flush()
-            os.fsync(f.fileno())
+        with tmp.open("wb") as f:
+            f.write(keep.encode("utf-8", errors="surrogateescape"))
+            # Carry over anything an unlocked writer appended since the read,
+            # then once more for what landed during the fsync; the window left
+            # is the last read to the replace (microseconds).
+            pos = read_size
+            for _ in range(2):
+                with path.open("rb") as cur:
+                    cur.seek(pos)
+                    extra = cur.read()
+                f.write(extra)
+                pos += len(extra)
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp, path)
         return moved

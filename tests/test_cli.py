@@ -129,7 +129,8 @@ def test_checkpoint_bad_bead_is_a_clean_error(rig_dir):
 def test_checkpoint_rotate_end_to_end(rig_dir):
     cp = rig_dir / ".ctx" / "checkpoints"
     cp.mkdir(parents=True, exist_ok=True)
-    (cp / "current.md").write_text("## 2020-01-01T00:00:00Z\nancient\n\n")
+    recent = "".join(f"## 2020-02-{d:02d}T00:00:00Z\nkept {d}\n\n" for d in range(1, 13))
+    (cp / "current.md").write_text("## 2020-01-01T00:00:00Z\nancient\n\n" + recent)
     runner = CliRunner()
     result = runner.invoke(main, ["checkpoint-rotate", "--days", "30", "--dir", str(rig_dir)])
     assert result.exit_code == 0, result.output
