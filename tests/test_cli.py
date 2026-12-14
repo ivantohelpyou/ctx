@@ -106,6 +106,26 @@ def test_checkpoint_end_to_end(rig_dir):
     ) >= 0
 
 
+def test_checkpoint_bead_flag_end_to_end(rig_dir):
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["checkpoint", "--bead", "hq-ujqy", "note", "--dir", str(rig_dir)]
+    )
+    assert result.exit_code == 0, result.output
+    text = (rig_dir / ".ctx" / "checkpoints" / "current.md").read_text()
+    assert text.splitlines()[0].endswith(" [hq-ujqy]")
+
+
+def test_checkpoint_bad_bead_is_a_clean_error(rig_dir):
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["checkpoint", "--bead", "not a bead", "note", "--dir", str(rig_dir)]
+    )
+    assert result.exit_code != 0
+    assert "not a bead id" in result.output
+    assert not (rig_dir / ".ctx" / "checkpoints" / "current.md").exists()
+
+
 def test_get_without_ctx_dir_fails_clearly(tmp_path):
     runner = CliRunner()
     result = runner.invoke(main, ["get", "anything", "--dir", str(tmp_path)])

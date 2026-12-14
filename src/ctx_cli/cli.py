@@ -9,7 +9,7 @@ ctx index                       rebuild index.db from frontmatter
 ctx get "<query>" [...]         search, budgeted, deterministic output
 ctx history <id>                a decision's supersession chain, oldest to newest
 ctx lint                        frontmatter + supersession graph integrity
-ctx checkpoint "<note>"         append session state to checkpoints/current.md
+ctx checkpoint [--bead ID] "<note>"  append session state to checkpoints/current.md
 ctx map [--dir PATH ...]        read-only browser map of the index and one query's reads
 """
 
@@ -330,14 +330,23 @@ def lint_cmd(start_dir: Path | None):
 @main.command("checkpoint")
 @click.argument("note")
 @click.option("--dir", "start_dir", type=click.Path(path_type=Path), default=None)
-def checkpoint_cmd(note: str, start_dir: Path | None):
+@click.option(
+    "--bead",
+    default=None,
+    help="The bead this entry is about; written on its header line so the "
+    "session-start tail can leave out entries whose bead is closed.",
+)
+def checkpoint_cmd(note: str, start_dir: Path | None, bead: str | None):
     """Append NOTE to .ctx/checkpoints/current.md."""
     try:
         ctx_dir = find_ctx_dir(start_dir)
         config = load_config(ctx_dir)
     except (CtxNotFoundError, ValueError) as e:
         raise click.ClickException(str(e)) from e
-    path = checkpoint_mod.append_checkpoint(config, note)
+    try:
+        path = checkpoint_mod.append_checkpoint(config, note, bead=bead)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
     click.echo(f"appended to {path}")
 
 
