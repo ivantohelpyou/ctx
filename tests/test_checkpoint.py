@@ -199,3 +199,15 @@ def test_lock_wait_gives_a_clear_error(config):
         with pytest.raises(ValueError, match="locked"):
             with _locked(config.checkpoints_dir, wait=0.2):
                 pass
+
+
+def test_rotate_splits_entries_on_newline_only(config):
+    from datetime import datetime, timezone
+
+    from ctx_cli.checkpoint import rotate_checkpoints
+
+    # A form feed then a header-shaped run inside a body is not an entry boundary.
+    _write(config, "## 2026-01-01T00:00:00Z\nbody\x0c## 2026-01-02T00:00:00Z x\n\n"
+           "## 2026-12-13T00:00:00Z\nrecent\n\n")
+    now = datetime(2026, 12, 14, tzinfo=timezone.utc)
+    assert rotate_checkpoints(config, 30, now=now, keep=0) == 1

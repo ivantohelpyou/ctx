@@ -94,7 +94,8 @@ def rotate_checkpoints(
     and the last KEEP entries always stay. Text before the
     first header stays in current.md. Nothing is deleted: archive.md is
     written and flushed before current.md is replaced. Anything appended
-    without the lock (a shell `>>`, an editor) while this ran is carried over
+    without the lock (a shell `>>`; pure appends only, not an editor
+    rewriting the file) while this ran is carried over
     into the new current.md just before the swap. Bytes are kept exactly,
     invalid UTF-8 included (surrogateescape). Returns the number of entries moved.
     """
@@ -110,7 +111,8 @@ def rotate_checkpoints(
         with path.open("r", encoding="utf-8", errors="surrogateescape", newline="") as f:
             text = f.read()
         read_size = len(text.encode("utf-8", errors="surrogateescape"))
-        lines = text.splitlines(keepends=True)
+        # Split on \n only, the same line rule append_checkpoint escapes by.
+        lines = [ln for ln in re.split(r"(?<=\n)", text) if ln]
         preamble_end = next(
             (i for i, ln in enumerate(lines) if ENTRY_HEADER_RE.match(ln.rstrip("\n"))),
             len(lines),
@@ -143,14 +145,14 @@ def rotate_checkpoints(
         if moved == 0:
             return 0
         old = "".join(lines[preamble_end:split])
-        keep = "".join(lines[:preamble_end]) + "".join(lines[split:])
+        kept_text = "".join(lines[:preamble_end]) + "".join(lines[split:])
         with archive.open("a", encoding="utf-8", errors="surrogateescape", newline="") as f:
             f.write(old)
             f.flush()
             os.fsync(f.fileno())
         tmp = path.with_name(".current.md.tmp")
         with tmp.open("wb") as f:
-            f.write(keep.encode("utf-8", errors="surrogateescape"))
+            f.write(kept_text.encode("utf-8", errors="surrogateescape"))
             # Carry over anything an unlocked writer appended since the read,
             # then once more for what landed during the fsync; the window left
             # is the last read to the replace (microseconds).
