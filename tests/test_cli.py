@@ -106,6 +106,40 @@ def test_checkpoint_end_to_end(rig_dir):
     ) >= 0
 
 
+def test_checkpoint_bead_flag_end_to_end(rig_dir):
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["checkpoint", "--bead", "hq-ujqy", "note", "--dir", str(rig_dir)]
+    )
+    assert result.exit_code == 0, result.output
+    text = (rig_dir / ".ctx" / "checkpoints" / "current.md").read_text()
+    assert text.splitlines()[0].endswith(" [hq-ujqy]")
+
+
+def test_checkpoint_bad_bead_is_a_clean_error(rig_dir):
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["checkpoint", "--bead", "not a bead", "note", "--dir", str(rig_dir)]
+    )
+    assert result.exit_code != 0
+    assert "not a bead id" in result.output
+    assert not (rig_dir / ".ctx" / "checkpoints" / "current.md").exists()
+
+
+def test_checkpoint_rotate_end_to_end(rig_dir):
+    cp = rig_dir / ".ctx" / "checkpoints"
+    cp.mkdir(parents=True, exist_ok=True)
+    recent = "".join(f"## 2020-02-{d:02d}T00:00:00Z\nkept {d}\n\n" for d in range(1, 13))
+    (cp / "current.md").write_text("## 2020-01-01T00:00:00Z\nancient\n\n" + recent)
+    runner = CliRunner()
+    result = runner.invoke(main, ["checkpoint-rotate", "--days", "30", "--dir", str(rig_dir)])
+    assert result.exit_code == 0, result.output
+    assert "moved 1 entry" in result.output
+    assert "ancient" in (cp / "archive.md").read_text()
+    bad = runner.invoke(main, ["checkpoint-rotate", "--days", "0", "--dir", str(rig_dir)])
+    assert bad.exit_code != 0 and "at least 1" in bad.output
+
+
 def test_get_without_ctx_dir_fails_clearly(tmp_path):
     runner = CliRunner()
     result = runner.invoke(main, ["get", "anything", "--dir", str(tmp_path)])
